@@ -1,0 +1,693 @@
+<!--
+================================================================================
+  App:          LaGuardia Navigate Enrollment Roll-Up
+  Version:      1.0
+  Released:     October 14, 2026
+  Developed by: Josh Goldblatt using Claude
+================================================================================
+  CHANGELOG (most recent first)
+--------------------------------------------------------------------------------
+  v1.0  2026-10-14
+    - Initial release. A sibling of the Navigate File Generator for CUNY, built
+      on the standard design system. Where the File Generator takes a one-row-
+      per-student export, this app takes the Navigate ENROLLMENTS REPORT, which
+      lists a student once per course AND once per meeting time (a MWF course
+      produces three rows), and rolls it up to one row per student.
+    - Input: a Navigate Enrollments Report CSV. The header row is located by
+      finding the row containing "Student ID", so a Navigate preamble is skipped.
+      Required columns: Student ID, Enrollment Course Number, Enrollment Section
+      Name. Optional (features switch off when absent): Enrollment Instructor,
+      Dropped?, Dropped Date, Class Days, Start Time, End Time, Assigned Staff,
+      Categories (or Category). Column matching is case-insensitive and accepts
+      underscore variants.
+    - The file is parsed in streaming chunks and aggregated per student as it is
+      read, so a 165 MB / 125,000-row report loads in the browser without holding
+      every row in memory. Nothing is uploaded anywhere; all processing is local.
+    - Student-level vs course-level columns: a fixed list of known course-level
+      columns (anything starting "Enrollment ", plus Dropped?, Dropped Date, Last
+      Date of Attendance, grades, progress-report counts, absences, Credit Hours,
+      Start/End Date, Start/End Time, Class Days) is excluded from the per-student
+      row. Every other column is treated as student-level and its first value is
+      kept; if a column's value differs between rows of the same student, the
+      Overview tab names the column and the number of students affected, so a
+      flattened inconsistency is never silent (none occur in the FA26 report).
+    - A course is identified by Course Number + Section Name within a student
+      (section numbers are reused across courses in the same file). Meeting rows
+      for the same course are deduplicated and combined into one "Meeting Days/
+      Times" string ordered by first day (M T W R F Sa Su) then start time, e.g.
+      "M 3:25 PM-5:35 PM; MW 5:45 PM-7:55 PM". The " ET" suffix and leading zero
+      are stripped. Rows with blank Class Days and 12:00 AM-12:00 AM (Navigate's
+      placeholder for sections with no scheduled time) render as "No scheduled
+      meeting time" and are dropped when the course also has real meeting rows.
+    - Active courses (Dropped? not "Yes") become numbered column blocks: Course 01
+      Number / Section / Instructor / Meeting Days/Times, Course 02 ..., sorted by
+      course number then section. The number of blocks is the largest active
+      course count in the file (14 in the FA26 LaGuardia report).
+    - Dropped courses are NOT given blocks (one FA26 student had 59 drops, which
+      would have made the file 369 columns wide). They collapse into one "Dropped
+      Courses" column, "Course Section (dropped MM/DD/YYYY)" entries joined with
+      "; " and ordered by drop date, with "Courses Dropped" (count) and "Last Drop
+      Date" beside it. "Courses Enrolled" counts active courses.
+    - Relationship picker (from the File Generator): on Process, every distinct
+      Assigned Staff relationship type is listed with its student count and the
+      user ticks the ones to export. Each becomes a column headed with the exact
+      Navigate text holding the staff name(s), "; "-joined. Nothing is pre-ticked;
+      nothing is hard-coded. Entries without a "(Relationship)" tag are left in
+      the raw Assigned Staff column only.
+    - Derived columns (from the File Generator): Academic Standing, Graduation
+      Status (all values "; "-joined) and Major, pulled from Categories by prefix.
+      A derived name that clashes with an existing column is suffixed
+      " (from Category)".
+    - Category Manager (from the File Generator): alphabetical list of every
+      category with counts, search, Select/Clear matching, Select/Clear all; each
+      ticked category exports as a Yes/No column. "Major:" entries are excluded
+      since the Major column already carries them.
+    - Overview tab: stat cards, a 25-student preview of the rolled-up layout, and
+      the list of columns excluded as course-level.
+    - Export options: include the Dropped Courses / Last Drop Date columns (on by
+      default); include the original Categories and Tags text columns (on by
+      default - they are long and some recipients will not want them).
+    - Export column order: student-level columns in their original order, then
+      Academic Standing / Graduation Status / Major, then relationship columns,
+      then Courses Enrolled / Courses Dropped / Dropped Courses / Last Drop Date,
+      then category Yes/No columns, then the course blocks. File name is the
+      uploaded name with "_by_student" appended. UTF-8 with BOM for Excel.
+    - The same logic exists as a Python script (enrollments_by_student.py) in the
+      Claude Code folder; the app's output was verified against it row for row on
+      the FA26 report (14,670 students, 58,265 active and 25,564 dropped records).
+================================================================================
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Navigate Enrollment Roll-Up v1.0</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<style>
+:root{
+  --ink:#22253a;--ink-soft:#565b76;--ink-faint:#8b8fa6;
+  --paper:#f7f4ee;--card:#ffffff;--line:#e4dfd4;
+  --accent:#b5482e;--accent-dark:#9c3c25;--accent-soft:#f3ddd6;
+  --teal:#2e6e72;--teal-soft:#d9e8e8;
+  --gold:#c8922c;--gold-deep:#8a6516;--gold-soft:#f4ecd9;
+  --green:#3f7d57;--green-soft:#dcecdf;
+  --radius:12px;--shadow:0 1px 2px rgba(34,37,58,.06),0 6px 18px -8px rgba(34,37,58,.12);
+  --font-display:'Fraunces',Georgia,serif;--font-body:'Source Sans 3','Segoe UI',sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:var(--font-body);background:var(--paper);color:var(--ink);font-size:15.5px;line-height:1.55;
+  background-image:radial-gradient(circle at 12% -10%,rgba(181,72,46,.05),transparent 40%),radial-gradient(circle at 95% 0%,rgba(46,110,114,.05),transparent 35%)}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px 80px}
+h1{font-family:var(--font-display);font-weight:700;font-size:clamp(28px,4vw,42px);line-height:1.05;letter-spacing:-.5px}
+h1 .accent{color:var(--accent)}
+h2{font-family:var(--font-display);font-weight:600;font-size:24px;line-height:1.1;letter-spacing:-.2px}
+h3{font-family:var(--font-display);font-weight:600;font-size:18px;line-height:1.15}
+h4{font-family:var(--font-body);font-weight:700;font-size:13px;text-transform:uppercase;letter-spacing:.07em;color:var(--ink-soft)}
+.muted{color:var(--ink-faint)}
+header{padding:38px 0 0}
+.brand-row{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:18px;border-bottom:3px solid var(--ink);padding-bottom:22px}
+.subtitle{color:var(--ink-soft);margin-top:9px;max-width:640px;font-size:16px;line-height:1.5}
+.meta-box{font-size:12.5px;color:var(--ink-soft);line-height:1.7;display:grid;grid-template-columns:auto auto;gap:0 10px;align-content:end}
+.meta-box b{color:var(--ink);font-weight:600;text-align:right}
+.meta-box span{white-space:nowrap}
+.tabs{display:flex;gap:6px;margin:26px 0 30px;flex-wrap:wrap}
+.tab-btn{font-family:var(--font-body);font-weight:600;font-size:15px;border:1.5px solid var(--line);background:var(--card);color:var(--ink-soft);padding:10px 22px;border-radius:999px;cursor:pointer;transition:.18s}
+.tab-btn:hover{border-color:var(--ink-faint);color:var(--ink)}
+.tab-btn.active{background:var(--ink);border-color:var(--ink);color:#fff}
+.sec-label{font-family:var(--font-display);font-size:15px;font-weight:600;color:var(--ink-faint);text-transform:uppercase;letter-spacing:.12em;margin:38px 0 14px}
+.btn{font-family:var(--font-body);font-size:13px;font-weight:600;line-height:1.2;cursor:pointer;transition:.15s;display:inline-flex;align-items:center;gap:7px;padding:9px 20px;border-radius:999px;border:1.5px solid transparent}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn-primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+.btn-primary:hover:not(:disabled){background:var(--accent-dark);border-color:var(--accent-dark)}
+.btn-secondary{background:none;color:var(--accent);border-color:var(--accent)}
+.btn-secondary:hover:not(:disabled){background:var(--accent);color:#fff}
+.btn-neutral{background:none;color:var(--ink-soft);border-color:var(--line)}
+.btn-neutral:hover:not(:disabled){border-color:var(--ink-faint);color:var(--ink)}
+.btn-lg{font-size:15px;padding:12px 28px}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;letter-spacing:.03em;padding:3px 10px;border-radius:6px;text-transform:uppercase}
+.badge .dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.badge.ok{background:var(--green-soft);color:var(--green)}
+.badge.info{background:var(--teal-soft);color:var(--teal)}
+.badge.warn{background:var(--gold-soft);color:var(--gold-deep)}
+.badge.danger{background:var(--accent-soft);color:var(--accent)}
+.badge.muted{background:var(--paper);color:var(--ink-soft);border:1px solid var(--line)}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);background:var(--card)}
+.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+.tbl thead th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-soft);font-weight:700;padding:10px 14px;border-bottom:2px solid var(--line);background:var(--paper);white-space:nowrap;position:sticky;top:0}
+.tbl tbody td{padding:9px 14px;border-bottom:1px solid var(--line);color:var(--ink-soft)}
+.tbl tbody tr:last-child td{border-bottom:none}
+.tbl tbody tr:hover{background:var(--paper)}
+.tbl td.num,.tbl th.num{text-align:right;font-variant-numeric:tabular-nums}
+.tbl td.nowrap{white-space:nowrap}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-bottom:26px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.stat::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--accent)}
+.stat.teal::before{background:var(--teal)}.stat.gold::before{background:var(--gold)}.stat.ink::before{background:var(--ink)}
+.stat .num{font-family:var(--font-display);font-size:36px;font-weight:700;line-height:1}
+.stat .lbl{font-size:12.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-soft);margin-top:6px;font-weight:600}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:24px 26px;margin-bottom:26px}
+.panel h2{font-size:21px;margin-bottom:4px}
+.panel .note{font-size:13px;color:var(--ink-faint);margin-bottom:18px}
+.bar-row{display:grid;grid-template-columns:minmax(140px,42%) 1fr 64px;align-items:center;gap:12px;padding:6px 8px;margin:0 -8px;border-radius:8px;transition:background .15s}
+.bar-row:hover{background:var(--paper)}
+.bar-row .bl{font-size:13.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar-track{height:18px;background:var(--paper);border-radius:5px;overflow:hidden;display:flex}
+.bar-fill{height:100%;background:var(--accent);border-radius:5px}
+.bar-fill.teal{background:var(--teal)}
+.bar-row .bn{font-size:13px;font-weight:700;text-align:right;color:var(--ink-soft);font-variant-numeric:tabular-nums}
+.filterbar{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px 20px;margin-bottom:22px}
+.filter-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;flex-wrap:wrap}
+.result-count{font-size:14px;font-weight:600}
+.result-count b{color:var(--accent)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.dept-section{margin-bottom:14px}
+.dept-head{display:flex;align-items:center;gap:14px;background:var(--ink);color:#fff;border-radius:var(--radius);padding:12px 20px;cursor:pointer;user-select:none;transition:.15s}
+.dept-head:hover{background:#33375a}
+.dept-head h3{font-size:17px;flex:1;color:#fff;font-family:var(--font-body);font-weight:600}
+.dept-head .counts{font-size:12.5px;opacity:.85;white-space:nowrap;font-variant-numeric:tabular-nums}
+.dept-head .chev{transition:transform .2s;font-size:13px}
+.dept-section.open .chev{transform:rotate(90deg)}
+.dept-body{display:none;padding:12px 4px 4px}
+.dept-section.open .dept-body{display:block}
+.empty-state{text-align:center;padding:60px 20px;color:var(--ink-faint)}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px}
+.chip{font-size:12px;background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:1px 8px;color:var(--ink-soft)}
+.opt{display:flex;align-items:flex-start;gap:10px;font-size:14px;color:var(--ink-soft);padding:6px 0}
+.opt input{transform:scale(1.15);margin-top:4px}
+.opt b{color:var(--ink);font-weight:600}
+/* upload */
+.drop{border:2px dashed var(--line);border-radius:var(--radius);padding:22px 24px;background:var(--card);transition:.15s}
+.drop.loaded{border-color:var(--green);border-style:solid}
+.drop input[type=file]{font-family:var(--font-body);font-size:14px;margin-top:10px}
+.help{font-size:13px;color:var(--ink-soft);line-height:1.6}
+.help code{background:var(--paper);border:1px solid var(--line);padding:1px 6px;border-radius:5px;font-size:12px;color:var(--ink)}
+.status{margin-top:12px;font-size:14px;min-height:22px}
+/* modal */
+.overlay{position:fixed;inset:0;background:rgba(34,37,58,.55);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px}
+.modal{background:var(--card);border-radius:var(--radius);max-width:680px;width:100%;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.35);overflow:hidden}
+.modal-head{background:var(--ink);color:#fff;padding:18px 24px}
+.modal-head .eyebrow{font-size:11px;letter-spacing:.1em;text-transform:uppercase;opacity:.8}
+.modal-head h2{color:#fff;font-size:26px;margin-top:4px}
+.modal-body{padding:18px 24px;overflow-y:auto;flex:1}
+.modal-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 24px;background:var(--paper);border-top:1px solid var(--line);flex-wrap:wrap}
+.rel-row{display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:8px;border:1px solid transparent}
+.rel-row:hover{background:var(--paper)}
+.rel-row input{transform:scale(1.2)}
+.rel-row .nm{flex:1;font-size:14.5px}
+.rel-row .ct{font-size:13px;color:var(--ink-faint);font-variant-numeric:tabular-nums}
+/* progress */
+.prog{display:none;margin:18px 0}
+.prog .track{height:10px;background:var(--line);border-radius:999px;overflow:hidden}
+.prog .fill{height:100%;background:var(--teal);width:0;transition:width .25s}
+.prog .lbl{font-size:13px;color:var(--ink-soft);margin-top:6px}
+/* changelog */
+.clog{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--card);margin:18px 0 0}
+.clog-head{display:flex;justify-content:space-between;align-items:center;width:100%;padding:11px 18px;background:var(--paper);border:none;cursor:pointer;font-family:var(--font-body);font-weight:600;font-size:13.5px;color:var(--ink-soft);text-align:left}
+.clog-body{display:none;padding:4px 18px 14px;max-height:360px;overflow-y:auto;font-size:13px;color:var(--ink-soft)}
+.clog-body ul{padding-left:18px;line-height:1.6}
+.clog-body .v{font-weight:700;color:var(--accent);margin-top:12px}
+@media (max-width:640px){.bar-row{grid-template-columns:1fr 64px}.bar-row .bar-track{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="brand-row">
+    <div>
+      <h1>Navigate Enrollment <span class="accent">Roll-Up</span></h1>
+      <p class="subtitle">Turn a Navigate Enrollments Report, which lists a student once per course and once per meeting time, into one row per student: a column block for each active course, one combined column for dropped courses, and optional columns for Assigned Staff relationships and categories.</p>
+    </div>
+    <div class="meta-box">
+      <b>Version:</b><span>1.0</span>
+      <b>Released:</b><span>October 14, 2026</span>
+      <b>Developed by:</b><span>Josh Goldblatt using Claude</span>
+    </div>
+  </div>
+  <div class="clog">
+    <button class="clog-head" onclick="toggleChangelog()"><span>Version history</span><span id="clogArrow" style="transition:transform .25s">&#9660;</span></button>
+    <div class="clog-body" id="clogBody">
+      <div class="v">v1.0 &middot; October 14, 2026</div>
+      <ul>
+        <li><strong>Initial release.</strong> Upload a Navigate Enrollments Report and get one row per student. Meeting rows for the same course combine into one "Meeting Days/Times" string; active courses become numbered column blocks (Number, Section, Instructor, Meeting Days/Times); dropped courses collapse into a single "Dropped Courses" column with a count and Last Drop Date.</li>
+        <li><strong>Relationship picker and Category Manager</strong> carried over from the Navigate File Generator for CUNY: split any Assigned Staff relationship into its own column and flag any category as Yes/No. Academic Standing, Graduation Status, and Major are derived from Categories.</li>
+        <li><strong>Large files:</strong> the report is read in streaming chunks and aggregated per student as it loads, so a 165 MB report works in the browser. Nothing leaves your computer.</li>
+      </ul>
+    </div>
+  </div>
+</header>
+
+<!-- ============ STEP 1: UPLOAD ============ -->
+<div class="sec-label">1 &middot; Upload</div>
+<div class="drop" id="dropMain">
+  <h3 style="margin-bottom:6px">Navigate Enrollments Report</h3>
+  <div class="help">
+    Must contain <code>Student ID</code>, <code>Enrollment Course Number</code>, and <code>Enrollment Section Name</code>. Optional columns that switch on extra features: <code>Enrollment Instructor</code>, <code>Dropped?</code>, <code>Dropped Date</code>, <code>Class Days</code>, <code>Start Time</code>, <code>End Time</code>, <code>Assigned Staff</code>, <code>Categories</code>. Matching is case-insensitive; the report-header lines Navigate puts above the real header are skipped automatically.
+  </div>
+  <input type="file" id="mainFile" accept=".csv">
+  <div class="status" id="mainStatus"></div>
+</div>
+
+<!-- ============ STEP 2: PROCESS ============ -->
+<div class="sec-label">2 &middot; Process</div>
+<div class="row" style="margin-bottom:10px">
+  <button class="btn btn-primary btn-lg" id="processBtn" onclick="startProcess()" disabled>Choose relationships &amp; process</button>
+  <span class="help" id="processHint">Upload a file first.</span>
+</div>
+<div class="prog" id="prog"><div class="track"><div class="fill" id="progFill"></div></div><div class="lbl" id="progLbl"></div></div>
+<div class="status" id="globalStatus"></div>
+
+<!-- ============ RESULTS ============ -->
+<div id="results" style="display:none">
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="overview" onclick="showTab('overview')">Overview</button>
+    <button class="tab-btn" data-tab="staff" id="tabBtnStaff" onclick="showTab('staff')">Assigned Staff</button>
+    <button class="tab-btn" data-tab="cats" id="tabBtnCats" onclick="showTab('cats')">Category Manager</button>
+  </nav>
+  <div id="tab-overview"></div>
+  <div id="tab-staff" style="display:none"></div>
+  <div id="tab-cats" style="display:none"></div>
+
+  <div class="sec-label">Export</div>
+  <div class="panel" style="padding:18px 22px">
+    <div style="margin-bottom:12px">
+      <label class="opt"><input type="checkbox" id="optDropped" checked onchange="updateExportSummary()"><span><b>Include dropped courses</b> &mdash; the Dropped Courses and Last Drop Date columns. Courses Enrolled and Courses Dropped counts are always included.</span></label>
+      <label class="opt"><input type="checkbox" id="optRawCats" checked onchange="updateExportSummary()"><span><b>Include the original Categories and Tags text columns</b> &mdash; these are long; untick if the recipient only needs the Yes/No category columns you selected.</span></label>
+    </div>
+    <div class="row">
+      <button class="btn btn-primary btn-lg" onclick="exportCSV()">Download CSV</button>
+      <span class="help" id="exportSummary"></span>
+    </div>
+  </div>
+</div>
+
+</div><!-- /wrap -->
+
+<script>
+// =====================================================================
+// STATE
+// =====================================================================
+const state = {
+  fileName:'',
+  headers:[],           // canonicalized header row
+  idx:{},               // canonical column name -> index in header row
+  studentCols:[],       // headers kept at the student level, original order
+  varying:{},           // student-level column -> number of students whose rows disagree (first value kept)
+  students:new Map(),   // Student ID -> { fields:{}, courses:Map(key -> course) }
+  rowsRead:0,
+  relTypes:{}, selectedRels:new Set(),
+  catStats:{}, selectedCats:new Set(),
+  processed:null,       // array of per-student output objects
+  maxActive:0,
+};
+
+const COL = {
+  ID:'Student ID', STAFF:'Assigned Staff', CAT:'Category',
+  NUM:'Enrollment Course Number', SEC:'Enrollment Section Name', INSTR:'Enrollment Instructor',
+  DROPPED:'Dropped?', DROPDATE:'Dropped Date', DAYS:'Class Days', START:'Start Time', END:'End Time',
+  STANDING:'Academic Standing', GRAD:'Graduation Status', MAJOR:'Major',
+};
+// Accepted spellings per column (lower-case). The first three groups are required.
+const ALIASES = {
+  [COL.ID]:['student id','student_id','studentid','emplid'],
+  [COL.NUM]:['enrollment course number','enrollment_course_number','course number'],
+  [COL.SEC]:['enrollment section name','enrollment_section_name','section name','section'],
+  [COL.INSTR]:['enrollment instructor','enrollment_instructor','instructor'],
+  [COL.DROPPED]:['dropped?','dropped'],
+  [COL.DROPDATE]:['dropped date','dropped_date','drop date'],
+  [COL.DAYS]:['class days','class_days','days'],
+  [COL.START]:['start time','start_time'],
+  [COL.END]:['end time','end_time'],
+  [COL.STAFF]:['assigned staff','assigned_staff'],
+  [COL.CAT]:['category','categories'],
+};
+const REQUIRED = [COL.ID, COL.NUM, COL.SEC];
+// Known course-level columns (lower-case). Anything starting "enrollment " is also course-level.
+const COURSE_LEVEL = new Set([
+  COL.NUM, COL.SEC, COL.INSTR, COL.DROPPED, COL.DROPDATE, COL.DAYS, COL.START, COL.END,
+  'Enrollment Course Name','Last Date of Attendance','Midterm Grade','Final Grade',
+  'Total Progress Reports','At Risk Progress Reports','Absences','Unexcused Absences',
+  'Excused Absences','Credit Hours','Start Date','End Date',
+].map(s=>s.toLowerCase()));
+const NO_MEET = 'No scheduled meeting time';
+const OUT = { ENR:'Courses Enrolled', DRP:'Courses Dropped', DRPLIST:'Dropped Courses', LASTDROP:'Last Drop Date' };
+const BLOCK = [['num','Number'],['sec','Section'],['instr','Instructor'],['meet','Meeting Days/Times']];
+
+// Derived column names are resolved per file: if the export already has a column
+// with the same name, the derived column gets a " (from Category)" suffix.
+let DERIVED = {};
+function resolveDerived(){
+  const have=new Set(state.studentCols.map(h=>h.toLowerCase()));
+  const pick=n=>have.has(n.toLowerCase())?`${n} (from Category)`:n;
+  DERIVED={ STANDING:pick(COL.STANDING), GRAD:pick(COL.GRAD), MAJOR:pick(COL.MAJOR) };
+}
+const has = c => c in state.idx;
+const name = c => (c in state.idx) ? state.headers[state.idx[c]] : c;   // original header text for a canonical column
+
+// =====================================================================
+// UI helpers
+// =====================================================================
+function toggleChangelog(){ const b=document.getElementById('clogBody'),a=document.getElementById('clogArrow'); const o=b.style.display==='block'; b.style.display=o?'none':'block'; a.style.transform=o?'':'rotate(180deg)'; }
+function setStatus(id,msg,kind){ const el=document.getElementById(id); if(!el)return; const cls={ok:'ok',info:'info',warn:'warn',err:'danger'}[kind]||'muted'; el.innerHTML=msg?`<span class="badge ${cls}"><span class="dot"></span>${msg}</span>`:''; }
+function progress(pct,lbl){ const p=document.getElementById('prog'); p.style.display='block'; document.getElementById('progFill').style.width=Math.min(100,pct)+'%'; document.getElementById('progLbl').textContent=lbl||''; if(pct>=100) setTimeout(()=>p.style.display='none',600); }
+function esc(s){ return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function showTab(t){ document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active',b.dataset.tab===t)); ['overview','staff','cats'].forEach(k=>document.getElementById('tab-'+k).style.display=k===t?'':'none'); }
+function refreshProcessBtn(){ const ok=state.students.size>0; document.getElementById('processBtn').disabled=!ok; document.getElementById('processBtn').textContent=has(COL.STAFF)?'Choose relationships & process':'Process'; document.getElementById('processHint').textContent=ok?'':'Upload a file first.'; }
+const fmt = n => Number(n).toLocaleString();
+
+// =====================================================================
+// MEETING TIMES
+// =====================================================================
+function cleanTime(t){ t=String(t||'').replace(/\s*ET\s*$/i,'').trim(); return t.replace(/^0(\d:)/,'$1'); }
+// One report row -> "MW 5:45 PM-7:55 PM"
+function rowMeeting(days,start,end){
+  days=String(days||'').trim(); const s=cleanTime(start), e=cleanTime(end);
+  if(!days&&!s&&!e) return '';
+  if(s==='12:00 AM'&&e==='12:00 AM'&&!days) return NO_MEET;   // Navigate placeholder for no scheduled time
+  const time=(s||e)?`${s}-${e}`:'';
+  return [days,time].filter(Boolean).join(' ');
+}
+const DAY_ORDER={M:0,T:1,W:2,R:3,F:4,Sa:5,Su:6};
+function dayKey(days){ if(!days) return 100; if(days.startsWith('Sa')) return 5; if(days.startsWith('Su')) return 6; return DAY_ORDER[days[0]]??99; }
+function minutes(t){ const m=/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec((t||'').trim()); if(!m) return 0; let h=(+m[1])%12; if(m[3].toUpperCase()==='PM') h+=12; return h*60+(+m[2]); }
+function meetingKey(text){
+  const sp=text.indexOf(' '); let days=sp===-1?text:text.slice(0,sp), time=sp===-1?'':text.slice(sp+1);
+  if(!/^(M|T|W|R|F|Sa|Su)+$/.test(days)){ days=''; time=text; }
+  return [dayKey(days), minutes(time.split('-')[0]), text];
+}
+function combineMeetings(set){
+  const u=new Set([...set].filter(Boolean));
+  if(u.size>1) u.delete(NO_MEET);                               // placeholder loses to real meetings
+  return [...u].sort((a,b)=>{ const ka=meetingKey(a),kb=meetingKey(b); return ka[0]-kb[0]||ka[1]-kb[1]||(ka[2]<kb[2]?-1:ka[2]>kb[2]?1:0); }).join('; ');
+}
+
+// =====================================================================
+// FILE LOAD — streamed, aggregated per student as it is read
+// =====================================================================
+function resetLoad(){
+  state.headers=[]; state.idx={}; state.studentCols=[]; state.varying={}; state.students=new Map(); state.rowsRead=0;
+  state.processed=null; state.relTypes={}; state.catStats={}; state.maxActive=0;
+  document.getElementById('results').style.display='none';
+  document.getElementById('dropMain').classList.remove('loaded');
+}
+function setHeaders(row){
+  const headers=row.map(h=>(h||'').toString().trim());
+  const lower=headers.map(h=>h.toLowerCase());
+  const missing=REQUIRED.filter(c=>!ALIASES[c].some(a=>lower.includes(a)));
+  if(missing.length) throw new Error('Missing required column(s): '+missing.join(', ')+'. Headers found: '+headers.join(', '));
+  // canonicalize known columns to their standard names
+  const canon=headers.map(h=>{ const l=h.toLowerCase(); for(const c of Object.keys(ALIASES)) if(ALIASES[c].includes(l)) return c; return h; });
+  const idx={}; canon.forEach((h,i)=>{ if(h&&!(h in idx)) idx[h]=i; }); headers.forEach((h,i)=>{ if(h&&!(h in idx)) idx[h]=i; });
+  state.headers=headers; state.idx=idx;
+  state.studentCols=headers.filter((h,i)=>h && !COURSE_LEVEL.has(canon[i].toLowerCase()) && !h.toLowerCase().startsWith('enrollment '));
+}
+function ingestRow(r){
+  if(!state.headers.length){
+    if(r.some(c=>ALIASES[COL.ID].includes((c||'').toString().trim().toLowerCase()))) setHeaders(r);
+    return;
+  }
+  const g=c=>has(c)?(r[state.idx[c]]??'').toString():'';
+  const id=g(COL.ID).trim(); if(!id) return;
+  state.rowsRead++;
+  let st=state.students.get(id);
+  if(!st){ st={fields:{},courses:new Map()}; state.studentCols.forEach(h=>st.fields[h]=(r[state.idx[h]]??'').toString()); state.students.set(id,st); }
+  else { for(const h of state.studentCols){ if(st.fields[h]!==(r[state.idx[h]]??'').toString()){ if(!st.vary) st.vary=new Set(); if(!st.vary.has(h)){ st.vary.add(h); state.varying[h]=(state.varying[h]||0)+1; } } } }
+  const num=g(COL.NUM).trim(), sec=g(COL.SEC).trim();
+  if(!num&&!sec) return;                                        // student row with no course data
+  const key=num+'\u0001'+sec;
+  let c=st.courses.get(key);
+  if(!c){ c={num,sec,instr:g(COL.INSTR).trim(),dropped:/^yes$/i.test(g(COL.DROPPED).trim()),dropDate:g(COL.DROPDATE).trim(),meetings:new Set()}; st.courses.set(key,c); }
+  const m=rowMeeting(g(COL.DAYS),g(COL.START),g(COL.END)); if(m) c.meetings.add(m);
+}
+function finishLoad(){
+  if(!state.headers.length) throw new Error('No "Student ID" header found.');
+  let active=0,dropped=0,maxA=0;
+  state.students.forEach(st=>{ let a=0; st.courses.forEach(c=>{ if(c.dropped) dropped++; else {active++;a++;} }); if(a>maxA) maxA=a; });
+  state.maxActive=maxA; state.counts={active,dropped};
+  document.getElementById('dropMain').classList.add('loaded');
+  setStatus('mainStatus',`${fmt(state.rowsRead)} rows → ${fmt(state.students.size)} students · ${fmt(active+dropped)} student-course records`,'ok');
+}
+document.getElementById('mainFile').addEventListener('change', e=>{
+  const f=e.target.files[0]; if(!f) return;
+  resetLoad(); state.fileName=f.name;
+  setStatus('mainStatus','Reading…','info'); progress(2,'Reading file…');
+  let failed=false;
+  Papa.parse(f,{ skipEmptyLines:'greedy', chunkSize:4*1024*1024,
+    chunk:(res,parser)=>{ try{ for(const r of res.data) ingestRow(r); progress(Math.round(res.meta.cursor/f.size*95),`Reading… ${fmt(state.rowsRead)} rows, ${fmt(state.students.size)} students`); }
+      catch(err){ failed=true; parser.abort(); resetLoad(); setStatus('mainStatus',err.message,'err'); progress(100,''); refreshProcessBtn(); } },
+    complete:()=>{ if(failed) return; try{ finishLoad(); progress(100,'Loaded'); }catch(err){ resetLoad(); setStatus('mainStatus',err.message,'err'); progress(100,''); } refreshProcessBtn(); },
+    error:err=>{ resetLoad(); setStatus('mainStatus','Could not read file: '+err.message,'err'); progress(100,''); refreshProcessBtn(); }
+  });
+});
+
+// =====================================================================
+// RELATIONSHIP SCAN + PICKER (from the Navigate File Generator for CUNY)
+// =====================================================================
+// "Last, First (Relationship Type)" entries separated by ";". The relationship
+// text is everything after the FIRST "(" with one trailing ")" removed.
+function parseStaffEntry(entry){
+  const e=entry.trim(); const i=e.indexOf('('); if(i===-1) return null;
+  const name=e.slice(0,i).trim(); const rel=e.slice(i+1).replace(/\)\s*$/,'').trim();
+  return (name&&rel)?{name,rel}:null;
+}
+function scanRelationships(){
+  const rt={};
+  if(has(COL.STAFF)) state.students.forEach((st,sid)=>{
+    (st.fields[name(COL.STAFF)]||'').split(';').forEach(ent=>{ const p=parseStaffEntry(ent); if(!p) return;
+      if(!rt[p.rel]) rt[p.rel]={students:new Set(),staff:{}};
+      rt[p.rel].students.add(sid);
+      if(!rt[p.rel].staff[p.name]) rt[p.rel].staff[p.name]=new Set();
+      rt[p.rel].staff[p.name].add(sid);
+    });
+  });
+  state.relTypes=rt;
+}
+function startProcess(){
+  scanRelationships();
+  if(Object.keys(state.relTypes).length) openRelPicker(); else runProcessing();
+}
+function openRelPicker(){
+  const rels=Object.entries(state.relTypes).sort((a,b)=>b[1].students.size-a[1].students.size);
+  const ov=document.createElement('div'); ov.className='overlay'; ov.id='relOverlay';
+  ov.innerHTML=`<div class="modal">
+    <div class="modal-head"><div class="eyebrow">Step 2 of 2</div><h2>Choose relationships</h2></div>
+    <div class="modal-body">
+      <p style="font-size:14px;color:var(--ink-soft);margin-bottom:12px">Tick each <strong>Assigned Staff relationship</strong> to split into its own column. The column will carry the staff member's name; students with two staff in the same relationship get both, separated by "; ". ${rels.length} relationship type${rels.length===1?'':'s'} found in this file.</p>
+      <div class="row" style="margin-bottom:10px"><input type="text" id="relSearch" placeholder="Filter relationships…" oninput="filterRelRows(this.value)" style="flex:1;min-width:200px;font-family:var(--font-body);font-size:14px;padding:8px 11px;border:1.5px solid var(--line);border-radius:8px"><button class="btn btn-neutral" onclick="setAllRels(true)">Select all</button><button class="btn btn-neutral" onclick="setAllRels(false)">Clear all</button></div>
+      <div id="relList">${rels.map(([rel,v])=>`<label class="rel-row" data-rel="${esc(rel.toLowerCase())}"><input type="checkbox" value="${esc(rel)}" ${state.selectedRels.has(rel)?'checked':''} onchange="onRelTick(this)"><span class="nm">${esc(rel)}</span><span class="ct">${fmt(v.students.size)} students &middot; ${Object.keys(v.staff).length} staff</span></label>`).join('')}</div>
+    </div>
+    <div class="modal-foot"><span class="result-count"><b id="relCount">${state.selectedRels.size}</b> selected</span><div class="row"><button class="btn btn-neutral" onclick="closeRelPicker()">Cancel</button><button class="btn btn-primary" onclick="confirmRelPicker()">Process</button></div></div>
+  </div>`;
+  document.body.appendChild(ov);
+  ov.addEventListener('click',e=>{ if(e.target===ov) closeRelPicker(); });
+}
+function onRelTick(cb){ cb.checked?state.selectedRels.add(cb.value):state.selectedRels.delete(cb.value); document.getElementById('relCount').textContent=state.selectedRels.size; }
+function setAllRels(on){ document.querySelectorAll('#relList input[type=checkbox]').forEach(cb=>{ if(cb.closest('.rel-row').style.display==='none') return; cb.checked=on; onRelTick(cb); }); }
+function filterRelRows(q){ q=(q||'').trim().toLowerCase(); document.querySelectorAll('#relList .rel-row').forEach(r=>r.style.display=(!q||r.dataset.rel.includes(q))?'':'none'); }
+function closeRelPicker(){ document.getElementById('relOverlay')?.remove(); }
+function confirmRelPicker(){ closeRelPicker(); runProcessing(); }
+
+// =====================================================================
+// PROCESSING — one output object per student
+// =====================================================================
+function extractByPrefix(cat,prefix,joinAll){
+  const hits=cat.split(',').map(c=>c.trim()).filter(c=>c.toLowerCase().startsWith(prefix.toLowerCase()))
+    .map(c=>c.slice(prefix.length).replace(/^\s*:?\s*/,'').trim()).filter(Boolean);
+  if(!hits.length) return '';
+  return joinAll?[...new Set(hits)].join('; '):hits[0];
+}
+function parseDate(s){ const m=/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec((s||'').trim()); return m?new Date(+m[3],+m[1]-1,+m[2]).getTime():Infinity; }
+const cmp=(a,b)=>a<b?-1:a>b?1:0;
+function runProcessing(){
+  progress(10,'Building rows…');
+  setTimeout(()=>{
+    const rels=[...state.selectedRels]; const catStats={}; const haveCat=has(COL.CAT);
+    resolveDerived();
+    const out=[];
+    state.students.forEach((st,sid)=>{
+      const o={}; state.studentCols.forEach(h=>o[h]=st.fields[h]);
+      if(haveCat){
+        const cat=st.fields[name(COL.CAT)]||'';
+        o[DERIVED.STANDING]=extractByPrefix(cat,'Academic Standing',false);
+        o[DERIVED.GRAD]=extractByPrefix(cat,'Graduation Status',true);
+        o[DERIVED.MAJOR]=extractByPrefix(cat,'Major',false);
+        cat.split(',').map(c=>c.trim()).filter(c=>c&&!c.toLowerCase().startsWith('major:')).forEach(c=>catStats[c]=(catStats[c]||0)+1);
+      }
+      if(rels.length){
+        const byRel={};
+        (st.fields[name(COL.STAFF)]||'').split(';').forEach(ent=>{ const p=parseStaffEntry(ent); if(!p||!state.selectedRels.has(p.rel)) return; (byRel[p.rel]=byRel[p.rel]||[]).push(p.name); });
+        rels.forEach(rel=>o[rel]=byRel[rel]?[...new Set(byRel[rel])].join('; '):'');
+      }
+      // courses
+      const active=[], dropped=[];
+      st.courses.forEach(c=>(c.dropped?dropped:active).push(c));
+      active.sort((a,b)=>cmp(a.num,b.num)||cmp(a.sec,b.sec));
+      dropped.sort((a,b)=>parseDate(a.dropDate)-parseDate(b.dropDate)||cmp(a.num,b.num)||cmp(a.sec,b.sec));
+      o[OUT.ENR]=active.length; o[OUT.DRP]=dropped.length;
+      o[OUT.DRPLIST]=dropped.map(c=>`${c.num} ${c.sec}`.trim()+(c.dropDate?` (dropped ${c.dropDate})`:'')).join('; ');
+      let last=null; dropped.forEach(c=>{ const t=parseDate(c.dropDate); if(t!==Infinity&&(last===null||t>last.t)) last={t,s:c.dropDate}; });
+      o[OUT.LASTDROP]=last?last.s:'';
+      o._active=active.map(c=>({num:c.num,sec:c.sec,instr:c.instr,meet:combineMeetings(c.meetings)}));
+      out.push(o);
+    });
+    state.processed=out; state.catStats=catStats;
+    [...state.selectedCats].forEach(c=>{ if(!(c in catStats)) state.selectedCats.delete(c); });
+    progress(70,'Rendering dashboard…');
+    renderOverviewTab(); renderStaffTab(); renderCatsTab(); updateExportSummary();
+    document.getElementById('tabBtnStaff').style.display=has(COL.STAFF)?'':'none';
+    document.getElementById('tabBtnCats').style.display=haveCat?'':'none';
+    document.getElementById('results').style.display='';
+    showTab('overview');
+    progress(100,'Done');
+    setStatus('globalStatus',`Processed ${fmt(out.length)} students — ${state.maxActive} course block${state.maxActive===1?'':'s'}, ${rels.length} relationship column${rels.length===1?'':'s'}`,'ok');
+    document.getElementById('results').scrollIntoView({behavior:'smooth',block:'start'});
+  },60);
+}
+
+// =====================================================================
+// OVERVIEW TAB
+// =====================================================================
+function blockCol(n,label){ const w=String(state.maxActive).length; return `Course ${String(n).padStart(w,'0')} ${label}`; }
+function renderOverviewTab(){
+  const total=state.processed.length, {active,dropped}=state.counts;
+  const withDrops=state.processed.filter(o=>o[OUT.DRP]>0).length;
+  const nameCol=state.studentCols.find(h=>/^(student )?name$/i.test(h));
+  let h=`<div class="stat-grid">
+    <div class="stat"><div class="num">${fmt(total)}</div><div class="lbl">Students</div></div>
+    <div class="stat teal"><div class="num">${fmt(active)}</div><div class="lbl">Active course records</div></div>
+    <div class="stat gold"><div class="num">${fmt(dropped)}</div><div class="lbl">Dropped course records</div></div>
+    <div class="stat ink"><div class="num">${state.maxActive}</div><div class="lbl">Course blocks (max active)</div></div>
+  </div>`;
+  h+=`<div class="panel"><h2>Preview</h2><div class="note">First 25 students in the rolled-up layout. ${fmt(state.rowsRead)} report rows became ${fmt(total)} student rows; ${fmt(withDrops)} students have at least one dropped course. Relationship and category columns are not shown here but are included in the export.</div>`;
+  const show=Math.min(3,state.maxActive);
+  h+=`<div class="table-wrap" style="max-height:520px;overflow-y:auto"><table class="tbl"><thead><tr><th>Student ID</th>${nameCol?'<th>Name</th>':''}<th class="num">Enrolled</th><th class="num">Dropped</th>`;
+  for(let n=1;n<=show;n++) h+=`<th>Course ${n}</th><th>Meeting Days/Times</th>`;
+  h+=`<th>Dropped Courses</th></tr></thead><tbody>`;
+  state.processed.slice(0,25).forEach(o=>{
+    h+=`<tr><td class="nowrap" style="color:var(--ink)">${esc(o[name(COL.ID)])}</td>${nameCol?`<td class="nowrap">${esc(o[nameCol])}</td>`:''}<td class="num">${o[OUT.ENR]}</td><td class="num">${o[OUT.DRP]}</td>`;
+    for(let n=0;n<show;n++){ const c=o._active[n]; h+=c?`<td class="nowrap">${esc(c.num)} ${esc(c.sec)}</td><td>${esc(c.meet)}</td>`:'<td></td><td></td>'; }
+    h+=`<td style="max-width:360px;font-size:12.5px">${esc(o[OUT.DRPLIST])}</td></tr>`;
+  });
+  h+='</tbody></table></div></div>';
+  const excluded=state.headers.filter(h=>h&&!state.studentCols.includes(h));
+  h+=`<div class="panel"><h2>Columns</h2><div class="note">Student-level columns are carried into the export once per student (first value seen). Course-level columns are folded into the course blocks.</div>
+    <div class="row" style="align-items:flex-start;gap:28px">
+      <div style="flex:1;min-width:260px"><h4 style="margin-bottom:6px">Student-level (${state.studentCols.length})</h4><div class="chips">${state.studentCols.map(c=>`<span class="chip">${esc(c)}</span>`).join('')}</div></div>
+      <div style="flex:1;min-width:260px"><h4 style="margin-bottom:6px">Course-level (${excluded.length})</h4><div class="chips">${excluded.map(c=>`<span class="chip">${esc(c)}</span>`).join('')}</div>
+      </div>
+    </div>
+    ${Object.keys(state.varying).length?`<p class="help" style="margin-top:14px"><span class="badge warn" style="margin-right:6px">Check</span>These student-level columns did not have the same value on every row of a student (the first value was kept): ${Object.entries(state.varying).map(([h,n])=>`<b>${esc(h)}</b> (${fmt(n)} student${n===1?'':'s'})`).join(', ')}.</p>`:''}
+    <div style="display:none">
+    </div></div>`;
+  document.getElementById('tab-overview').innerHTML=h;
+}
+
+// =====================================================================
+// ASSIGNED STAFF TAB (from the Navigate File Generator for CUNY)
+// =====================================================================
+function renderStaffTab(){
+  const total=state.processed.length;
+  const rels=Object.entries(state.relTypes).sort((a,b)=>b[1].students.size-a[1].students.size);
+  const withAny=new Set(); rels.forEach(([,v])=>v.students.forEach(s=>withAny.add(s)));
+  const max=rels.length?rels[0][1].students.size:1;
+  let h=`<div class="stat-grid">
+    <div class="stat"><div class="num">${fmt(total)}</div><div class="lbl">Students</div></div>
+    <div class="stat teal"><div class="num">${fmt(withAny.size)}</div><div class="lbl">With any assigned staff</div></div>
+    <div class="stat gold"><div class="num">${rels.length}</div><div class="lbl">Relationship types</div></div>
+    <div class="stat ink"><div class="num">${state.selectedRels.size}</div><div class="lbl">Exported as columns</div></div>
+  </div>`;
+  h+=`<div class="panel"><h2>Students by relationship type</h2><div class="note">Share of all ${fmt(total)} students. Checked rows are included in the export; re-run Process to change the selection. Click a type to see the staff within it.</div>`;
+  h+=rels.map(([rel,v],i)=>{
+    const n=v.students.size, pct=(n/total*100), sel=state.selectedRels.has(rel);
+    const staff=Object.entries(v.staff).sort((a,b)=>b[1].size-a[1].size);
+    const smax=staff.length?staff[0][1].size:1;
+    return `<div class="dept-section" id="rel_${i}">
+      <div class="dept-head" onclick="document.getElementById('rel_${i}').classList.toggle('open')">
+        <span class="chev">&#9654;</span><h3>${esc(rel)} ${sel?'<span class="badge ok" style="margin-left:8px;vertical-align:middle">exported</span>':''}</h3>
+        <span class="counts">${fmt(n)} students &middot; ${pct.toFixed(1)}% &middot; ${staff.length} staff</span>
+      </div>
+      <div class="dept-body">
+        <div class="bar-row" style="margin-bottom:8px"><div class="bl muted">All students in this type</div><div class="bar-track"><div class="bar-fill" style="width:${(n/max*100).toFixed(1)}%"></div></div><div class="bn">${fmt(n)}</div></div>
+        ${staff.map(([name,set])=>`<div class="bar-row"><div class="bl">${esc(name)}</div><div class="bar-track"><div class="bar-fill teal" style="width:${(set.size/smax*100).toFixed(1)}%"></div></div><div class="bn">${fmt(set.size)}</div></div>`).join('')}
+      </div></div>`;
+  }).join('');
+  if(!rels.length) h+='<div class="empty-state">No "(Relationship)" tags found in Assigned Staff.</div>';
+  h+='</div>';
+  document.getElementById('tab-staff').innerHTML=h;
+}
+
+// =====================================================================
+// CATEGORY MANAGER TAB (from the Navigate File Generator for CUNY)
+// =====================================================================
+function renderCatsTab(){
+  const total=state.processed.length;
+  const cats=Object.entries(state.catStats).sort((a,b)=>a[0].localeCompare(b[0],undefined,{sensitivity:'base'}));
+  let h=`<div class="filterbar">
+    <div class="row"><input type="text" id="catSearch" placeholder="Search categories…" oninput="filterCats(this.value)" style="flex:1;min-width:220px;font-family:var(--font-body);font-size:14px;padding:8px 11px;border:1.5px solid var(--line);border-radius:8px">
+      <button class="btn btn-secondary" onclick="setMatchingCats(true)">Select matching</button><button class="btn btn-neutral" onclick="setMatchingCats(false)">Clear matching</button>
+      <button class="btn btn-neutral" onclick="setAllCats(true)">Select all</button><button class="btn btn-neutral" onclick="setAllCats(false)">Clear all</button></div>
+    <div class="filter-foot"><div class="result-count">Showing <b id="catShown">${cats.length}</b> of ${cats.length} categories &middot; <b id="catSel">${state.selectedCats.size}</b> selected for export</div><span class="help">Each selected category becomes a Yes/No column.</span></div>
+  </div>`;
+  h+=`<div class="table-wrap" style="max-height:560px;overflow-y:auto"><table class="tbl"><thead><tr><th style="width:60px;text-align:center">Include</th><th>Category</th><th class="num">Students</th><th class="num">% of all</th></tr></thead><tbody>`;
+  h+=cats.map(([c,n])=>`<tr data-cat="${esc(c.toLowerCase())}"><td style="text-align:center"><input type="checkbox" value="${esc(c)}" ${state.selectedCats.has(c)?'checked':''} onchange="onCatTick(this)" style="transform:scale(1.2)"></td><td style="color:var(--ink)">${esc(c)}</td><td class="num">${fmt(n)}</td><td class="num">${(n/total*100).toFixed(1)}%</td></tr>`).join('');
+  h+='</tbody></table></div>';
+  if(!cats.length) h='<div class="empty-state">No categories found.</div>';
+  document.getElementById('tab-cats').innerHTML=h;
+}
+function onCatTick(cb){ cb.checked?state.selectedCats.add(cb.value):state.selectedCats.delete(cb.value); document.getElementById('catSel').textContent=state.selectedCats.size; updateExportSummary(); }
+function filterCats(q){ q=(q||'').trim().toLowerCase(); let n=0; document.querySelectorAll('tr[data-cat]').forEach(tr=>{ const hit=!q||tr.dataset.cat.includes(q); tr.style.display=hit?'':'none'; if(hit)n++; }); document.getElementById('catShown').textContent=n; }
+function setMatchingCats(on){ document.querySelectorAll('tr[data-cat]').forEach(tr=>{ if(tr.style.display==='none') return; const cb=tr.querySelector('input'); if(cb.checked!==on){ cb.checked=on; onCatTick(cb); } }); }
+function setAllCats(on){ document.querySelectorAll('tr[data-cat] input').forEach(cb=>{ if(cb.checked!==on){ cb.checked=on; onCatTick(cb); } }); }
+
+// =====================================================================
+// EXPORT
+// =====================================================================
+function exportOptions(){ return { dropped:document.getElementById('optDropped').checked, rawCats:document.getElementById('optRawCats').checked }; }
+function buildExport(){
+  const opt=exportOptions();
+  const rels=[...state.selectedRels];
+  const cats=[...state.selectedCats].sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}));
+  let studentCols=state.studentCols;
+  if(!opt.rawCats) studentCols=studentCols.filter(h=>h!==name(COL.CAT) && h.toLowerCase()!=='tags');
+  const derived=has(COL.CAT)?[DERIVED.STANDING,DERIVED.GRAD,DERIVED.MAJOR]:[];
+  const counts=[OUT.ENR,OUT.DRP, ...(opt.dropped?[OUT.DRPLIST,OUT.LASTDROP]:[])];
+  const blocks=[]; for(let n=1;n<=state.maxActive;n++) BLOCK.forEach(([k,label])=>blocks.push([n,k,blockCol(n,label)]));
+  const fields=[...studentCols,...derived,...rels,...counts,...cats,...blocks.map(b=>b[2])];
+  const data=state.processed.map(o=>{
+    const row={};
+    fields.forEach(f=>{ if(f in o && !f.startsWith('Course ')) row[f]=o[f]; });
+    if(cats.length){ const set=new Set((o[name(COL.CAT)]||'').split(',').map(c=>c.trim())); cats.forEach(c=>row[c]=set.has(c)?'Yes':'No'); }
+    blocks.forEach(([n,k,name])=>{ const c=o._active[n-1]; row[name]=c?c[k]:''; });
+    return row;
+  });
+  return {fields,data};
+}
+function updateExportSummary(){
+  const el=document.getElementById('exportSummary'); if(!el||!state.processed) return;
+  const opt=exportOptions();
+  const n=state.studentCols.length-(opt.rawCats?0:state.studentCols.filter(h=>h===name(COL.CAT)||h.toLowerCase()==='tags').length);
+  el.textContent=`${fmt(state.processed.length)} rows · ${n} student columns + ${has(COL.CAT)?3:0} derived + ${state.selectedRels.size} relationship + ${opt.dropped?4:2} course-count + ${state.selectedCats.size} category + ${state.maxActive*BLOCK.length} course-block columns`;
+}
+// Test hook (no UI): FNV-1a hash of the course-related columns per student, for verification against the Python script.
+function rowSignatures(){
+  const {fields,data}=buildExport(); const id=name(COL.ID); const enc=new TextEncoder();
+  const cols=[OUT.ENR,OUT.DRP,OUT.DRPLIST,OUT.LASTDROP,...fields.filter(f=>f.startsWith('Course '))];
+  const out={}; data.forEach(row=>{ const s=[row[id],...cols.map(c=>String(row[c]??''))].join('|'); let h=0x811c9dc5; for(const b of enc.encode(s)){ h^=b; h=Math.imul(h,0x01000193)>>>0; } out[row[id]]=h; }); return out;
+}
+function exportCSV(){
+  if(!state.processed){ setStatus('globalStatus','Process a file first.','err'); return; }
+  const {fields,data}=buildExport();
+  const csv=Papa.unparse({fields,data},{quotes:true});
+  const blob=new Blob(['﻿'+csv],{type:'text/csv;charset=utf-8;'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download=(state.fileName||'enrollments').replace(/\.csv$/i,'')+'_by_student.csv'; document.body.appendChild(a); a.click(); a.remove();
+  setStatus('globalStatus',`Exported ${fmt(data.length)} rows × ${fields.length} columns`,'ok');
+}
+</script>
+</body>
+</html>
