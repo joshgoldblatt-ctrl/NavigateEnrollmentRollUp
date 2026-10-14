@@ -1,12 +1,38 @@
 <!--
 ================================================================================
   App:          LaGuardia Navigate Enrollment Roll-Up
-  Version:      1.0
+  Version:      1.5
   Released:     October 14, 2026
   Developed by: Josh Goldblatt using Claude
 ================================================================================
   CHANGELOG (most recent first)
 --------------------------------------------------------------------------------
+  v1.5  2026-10-14
+    - Process is now a guided four-step dialog instead of one relationship
+      picker. Step 1 asks whether to split any Assigned Staff relationship into
+      its own column (Yes, choose relationships / No, skip); Step 2 is the
+      relationship checklist; Step 3 asks whether to add any category as a
+      Yes/No column; Step 4 is a category checklist with counts, a search box and
+      Select/Clear matching and Select/Clear all. Skipping a question jumps past
+      its list, Back returns to the previous step, and the header counts only the
+      steps that apply (a file without Assigned Staff gets Steps 1-2 of 2 for
+      categories; a file with neither column processes immediately). Users had
+      been unsure what leaving the relationship list unticked would do; the
+      explicit question makes "none" a deliberate choice.
+    - Category counts are now computed when the file loads (finishLoad) rather
+      than during processing, so the Step 4 list is available before Process
+      runs. Selections made in Step 4 appear pre-ticked in the Category Manager
+      tab and vice versa when Process is rerun; relationship and category
+      selections that do not exist in a newly loaded file are discarded.
+    - Export default changed: "Include the original Categories and Tags text
+      columns" now starts UNTICKED. Those two columns are very long and rarely
+      wanted by recipients; the Yes/No columns chosen in Step 4 and the derived
+      Academic Standing / Graduation Status / Major columns cover the usual
+      needs. Every other student-level column in the file (Majors, Concentration,
+      Classification, Assigned Staff, Cumulative GPA, College, Degree, ...) is
+      still exported.
+    - The Process button is now labelled "Process file" regardless of which
+      optional columns the file has.
   v1.0  2026-10-14
     - Initial release. A sibling of the Navigate File Generator for CUNY, built
       on the standard design system. Where the File Generator takes a one-row-
@@ -82,7 +108,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Navigate Enrollment Roll-Up v1.0</title>
+<title>Navigate Enrollment Roll-Up v1.5</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -224,7 +250,7 @@ header{padding:38px 0 0}
       <p class="subtitle">Turn a Navigate Enrollments Report, which lists a student once per course and once per meeting time, into one row per student: a column block for each active course, one combined column for dropped courses, and optional columns for Assigned Staff relationships and categories.</p>
     </div>
     <div class="meta-box">
-      <b>Version:</b><span>1.0</span>
+      <b>Version:</b><span>1.5</span>
       <b>Released:</b><span>October 14, 2026</span>
       <b>Developed by:</b><span>Josh Goldblatt using Claude</span>
     </div>
@@ -232,6 +258,11 @@ header{padding:38px 0 0}
   <div class="clog">
     <button class="clog-head" onclick="toggleChangelog()"><span>Version history</span><span id="clogArrow" style="transition:transform .25s">&#9660;</span></button>
     <div class="clog-body" id="clogBody">
+      <div class="v">v1.5 &middot; October 14, 2026</div>
+      <ul>
+        <li><strong>Guided Process dialog:</strong> Process now asks whether you want relationship columns before showing the relationship list, then whether you want category columns before showing the category list. Answer No to skip a list; Back returns to the previous step.</li>
+        <li><strong>Categories and Tags off by default:</strong> the long original Categories and Tags text columns are left out of the export unless you tick the option. All other student columns are still included.</li>
+      </ul>
       <div class="v">v1.0 &middot; October 14, 2026</div>
       <ul>
         <li><strong>Initial release.</strong> Upload a Navigate Enrollments Report and get one row per student. Meeting rows for the same course combine into one "Meeting Days/Times" string; active courses become numbered column blocks (Number, Section, Instructor, Meeting Days/Times); dropped courses collapse into a single "Dropped Courses" column with a count and Last Drop Date.</li>
@@ -256,7 +287,7 @@ header{padding:38px 0 0}
 <!-- ============ STEP 2: PROCESS ============ -->
 <div class="sec-label">2 &middot; Process</div>
 <div class="row" style="margin-bottom:10px">
-  <button class="btn btn-primary btn-lg" id="processBtn" onclick="startProcess()" disabled>Choose relationships &amp; process</button>
+  <button class="btn btn-primary btn-lg" id="processBtn" onclick="startProcess()" disabled>Process file</button>
   <span class="help" id="processHint">Upload a file first.</span>
 </div>
 <div class="prog" id="prog"><div class="track"><div class="fill" id="progFill"></div></div><div class="lbl" id="progLbl"></div></div>
@@ -277,7 +308,7 @@ header{padding:38px 0 0}
   <div class="panel" style="padding:18px 22px">
     <div style="margin-bottom:12px">
       <label class="opt"><input type="checkbox" id="optDropped" checked onchange="updateExportSummary()"><span><b>Include dropped courses</b> &mdash; the Dropped Courses and Last Drop Date columns. Courses Enrolled and Courses Dropped counts are always included.</span></label>
-      <label class="opt"><input type="checkbox" id="optRawCats" checked onchange="updateExportSummary()"><span><b>Include the original Categories and Tags text columns</b> &mdash; these are long; untick if the recipient only needs the Yes/No category columns you selected.</span></label>
+      <label class="opt"><input type="checkbox" id="optRawCats" onchange="updateExportSummary()"><span><b>Include the original Categories and Tags text columns</b> &mdash; off by default because they are very long; the Yes/No category columns you chose and the derived Academic Standing, Graduation Status and Major columns are always included.</span></label>
     </div>
     <div class="row">
       <button class="btn btn-primary btn-lg" onclick="exportCSV()">Download CSV</button>
@@ -357,7 +388,7 @@ function setStatus(id,msg,kind){ const el=document.getElementById(id); if(!el)re
 function progress(pct,lbl){ const p=document.getElementById('prog'); p.style.display='block'; document.getElementById('progFill').style.width=Math.min(100,pct)+'%'; document.getElementById('progLbl').textContent=lbl||''; if(pct>=100) setTimeout(()=>p.style.display='none',600); }
 function esc(s){ return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function showTab(t){ document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active',b.dataset.tab===t)); ['overview','staff','cats'].forEach(k=>document.getElementById('tab-'+k).style.display=k===t?'':'none'); }
-function refreshProcessBtn(){ const ok=state.students.size>0; document.getElementById('processBtn').disabled=!ok; document.getElementById('processBtn').textContent=has(COL.STAFF)?'Choose relationships & process':'Process'; document.getElementById('processHint').textContent=ok?'':'Upload a file first.'; }
+function refreshProcessBtn(){ const ok=state.students.size>0; document.getElementById('processBtn').disabled=!ok; document.getElementById('processHint').textContent=ok?'':'Upload a file first.'; }
 const fmt = n => Number(n).toLocaleString();
 
 // =====================================================================
@@ -429,6 +460,11 @@ function finishLoad(){
   let active=0,dropped=0,maxA=0;
   state.students.forEach(st=>{ let a=0; st.courses.forEach(c=>{ if(c.dropped) dropped++; else {active++;a++;} }); if(a>maxA) maxA=a; });
   state.maxActive=maxA; state.counts={active,dropped};
+  // category counts (skip "Major:" entries, captured in the derived Major column)
+  const catStats={};
+  if(has(COL.CAT)) state.students.forEach(st=>(st.fields[name(COL.CAT)]||'').split(',').map(c=>c.trim()).filter(c=>c&&!c.toLowerCase().startsWith('major:')).forEach(c=>catStats[c]=(catStats[c]||0)+1));
+  state.catStats=catStats;
+  [...state.selectedCats].forEach(c=>{ if(!(c in catStats)) state.selectedCats.delete(c); });
   document.getElementById('dropMain').classList.add('loaded');
   setStatus('mainStatus',`${fmt(state.rowsRead)} rows → ${fmt(state.students.size)} students · ${fmt(active+dropped)} student-course records`,'ok');
 }
@@ -446,7 +482,7 @@ document.getElementById('mainFile').addEventListener('change', e=>{
 });
 
 // =====================================================================
-// RELATIONSHIP SCAN + PICKER (from the Navigate File Generator for CUNY)
+// RELATIONSHIP SCAN + GUIDED PROCESS DIALOG (picker lists from the Navigate File Generator for CUNY)
 // =====================================================================
 // "Last, First (Relationship Type)" entries separated by ";". The relationship
 // text is everything after the FIRST "(" with one trailing ")" removed.
@@ -466,31 +502,71 @@ function scanRelationships(){
     });
   });
   state.relTypes=rt;
+  [...state.selectedRels].forEach(r=>{ if(!(r in rt)) state.selectedRels.delete(r); });
 }
-function startProcess(){
-  scanRelationships();
-  if(Object.keys(state.relTypes).length) openRelPicker(); else runProcessing();
-}
-function openRelPicker(){
-  const rels=Object.entries(state.relTypes).sort((a,b)=>b[1].students.size-a[1].students.size);
-  const ov=document.createElement('div'); ov.className='overlay'; ov.id='relOverlay';
-  ov.innerHTML=`<div class="modal">
-    <div class="modal-head"><div class="eyebrow">Step 2 of 2</div><h2>Choose relationships</h2></div>
-    <div class="modal-body">
-      <p style="font-size:14px;color:var(--ink-soft);margin-bottom:12px">Tick each <strong>Assigned Staff relationship</strong> to split into its own column. The column will carry the staff member's name; students with two staff in the same relationship get both, separated by "; ". ${rels.length} relationship type${rels.length===1?'':'s'} found in this file.</p>
-      <div class="row" style="margin-bottom:10px"><input type="text" id="relSearch" placeholder="Filter relationships…" oninput="filterRelRows(this.value)" style="flex:1;min-width:200px;font-family:var(--font-body);font-size:14px;padding:8px 11px;border:1.5px solid var(--line);border-radius:8px"><button class="btn btn-neutral" onclick="setAllRels(true)">Select all</button><button class="btn btn-neutral" onclick="setAllRels(false)">Clear all</button></div>
-      <div id="relList">${rels.map(([rel,v])=>`<label class="rel-row" data-rel="${esc(rel.toLowerCase())}"><input type="checkbox" value="${esc(rel)}" ${state.selectedRels.has(rel)?'checked':''} onchange="onRelTick(this)"><span class="nm">${esc(rel)}</span><span class="ct">${fmt(v.students.size)} students &middot; ${Object.keys(v.staff).length} staff</span></label>`).join('')}</div>
-    </div>
-    <div class="modal-foot"><span class="result-count"><b id="relCount">${state.selectedRels.size}</b> selected</span><div class="row"><button class="btn btn-neutral" onclick="closeRelPicker()">Cancel</button><button class="btn btn-primary" onclick="confirmRelPicker()">Process</button></div></div>
+// Guided dialog: ask -> pick for relationships, then ask -> pick for categories.
+// Only the steps that apply to the loaded file are shown and counted.
+const wiz={step:null};
+function wizSteps(){ const st=[]; if(Object.keys(state.relTypes).length) st.push('askRel','pickRel'); if(has(COL.CAT)&&Object.keys(state.catStats).length) st.push('askCat','pickCat'); return st; }
+function startProcess(){ scanRelationships(); const st=wizSteps(); if(!st.length){ runProcessing(); return; } wizGo(st[0]); }
+const INPUT_STYLE='flex:1;min-width:200px;font-family:var(--font-body);font-size:14px;padding:8px 11px;border:1.5px solid var(--line);border-radius:8px';
+function wizGo(step){
+  wiz.step=step; const steps=wizSteps(); const i=steps.indexOf(step), total=steps.length; const prev=steps[i-1];
+  const hasCatSteps=steps.includes('askCat');
+  let ov=document.getElementById('relOverlay');
+  if(!ov){ ov=document.createElement('div'); ov.className='overlay'; ov.id='relOverlay'; document.body.appendChild(ov); ov.addEventListener('click',e=>{ if(e.target===ov) wizClose(); }); }
+  const back=prev?`<button class="btn btn-neutral" onclick="wizGo('${prev}')">&larr; Back</button>`:`<button class="btn btn-neutral" onclick="wizClose()">Cancel</button>`;
+  let title='',body='',right='';
+  if(step==='askRel'){
+    const rels=Object.entries(state.relTypes).sort((a,b)=>b[1].students.size-a[1].students.size);
+    title='Assigned Staff relationships';
+    body=`<p style="font-size:15px;margin-bottom:12px">This file has <strong>${rels.length} relationship type${rels.length===1?'':'s'}</strong> in Assigned Staff, such as ${rels.slice(0,3).map(([r])=>`<em>${esc(r)}</em>`).join(', ')}.</p>
+      <p style="font-size:15px;margin-bottom:12px">Do you want to split any of them into their own columns? Each chosen relationship becomes a column holding the assigned staff member's name.</p>
+      <p class="help">Either way, the original Assigned Staff column stays in the export.</p>`;
+    right=`<button class="btn btn-secondary" onclick="wizSkipRel()">No, skip</button><button class="btn btn-primary" onclick="wizGo('pickRel')">Yes, choose relationships</button>`;
+  } else if(step==='pickRel'){
+    const rels=Object.entries(state.relTypes).sort((a,b)=>b[1].students.size-a[1].students.size);
+    title='Choose relationships';
+    body=`<p style="font-size:14px;color:var(--ink-soft);margin-bottom:12px">Tick each <strong>Assigned Staff relationship</strong> to split into its own column. Students with two staff in the same relationship get both names, separated by "; ".</p>
+      <div class="row" style="margin-bottom:10px"><input type="text" id="relSearch" placeholder="Filter relationships…" oninput="filterRelRows(this.value)" style="${INPUT_STYLE}"><button class="btn btn-neutral" onclick="setAllRels(true)">Select all</button><button class="btn btn-neutral" onclick="setAllRels(false)">Clear all</button></div>
+      <div id="relList">${rels.map(([rel,v])=>`<label class="rel-row" data-rel="${esc(rel.toLowerCase())}"><input type="checkbox" value="${esc(rel)}" ${state.selectedRels.has(rel)?'checked':''} onchange="onRelTick(this)"><span class="nm">${esc(rel)}</span><span class="ct">${fmt(v.students.size)} students &middot; ${Object.keys(v.staff).length} staff</span></label>`).join('')}</div>`;
+    right=`<span class="result-count"><b id="relCount">${state.selectedRels.size}</b> selected</span><button class="btn btn-primary" onclick="wizNext()">${hasCatSteps?'Next: categories &rarr;':'Process'}</button>`;
+  } else if(step==='askCat'){
+    const n=Object.keys(state.catStats).length;
+    const top=Object.entries(state.catStats).sort((a,b)=>b[1]-a[1])[0][0];
+    title='Category columns';
+    body=`<p style="font-size:15px;margin-bottom:12px">This file has <strong>${fmt(n)} distinct categories</strong> (for example <em>${esc(top)}</em>).</p>
+      <p style="font-size:15px;margin-bottom:12px">Do you want to add any of them to the export as a <strong>Yes/No column</strong>?</p>
+      <p class="help">Academic Standing, Graduation Status and Major are always derived from Categories; the long original Categories text column is optional at export.</p>`;
+    right=`<button class="btn btn-secondary" onclick="wizSkipCat()">No, skip</button><button class="btn btn-primary" onclick="wizGo('pickCat')">Yes, choose categories</button>`;
+  } else if(step==='pickCat'){
+    const total=state.students.size;
+    const cats=Object.entries(state.catStats).sort((a,b)=>a[0].localeCompare(b[0],undefined,{sensitivity:'base'}));
+    title='Choose categories';
+    body=`<p style="font-size:14px;color:var(--ink-soft);margin-bottom:12px">Tick each category to add as a <strong>Yes/No column</strong>. "Major:" entries are not listed because the Major column already carries them. You can adjust this list later on the Category Manager tab.</p>
+      <div class="row" style="margin-bottom:10px"><input type="text" id="wizCatSearch" placeholder="Search categories…" oninput="wizFilterCats(this.value)" style="${INPUT_STYLE}"><button class="btn btn-secondary" onclick="wizSetMatching(true)">Select matching</button><button class="btn btn-neutral" onclick="wizSetMatching(false)">Clear matching</button><button class="btn btn-neutral" onclick="wizSetAll(true)">Select all</button><button class="btn btn-neutral" onclick="wizSetAll(false)">Clear all</button></div>
+      <div id="wizCatList">${cats.map(([c,n])=>`<label class="rel-row" data-cat="${esc(c.toLowerCase())}"><input type="checkbox" value="${esc(c)}" ${state.selectedCats.has(c)?'checked':''} onchange="wizCatTick(this)"><span class="nm">${esc(c)}</span><span class="ct">${fmt(n)} students &middot; ${(n/total*100).toFixed(1)}%</span></label>`).join('')}</div>`;
+    right=`<span class="result-count"><b id="wizCatSel">${state.selectedCats.size}</b> selected</span><button class="btn btn-primary" onclick="wizFinish()">Process</button>`;
+  }
+  ov.innerHTML=`<div class="modal" style="${step==='pickCat'?'max-width:820px':''}">
+    <div class="modal-head"><div class="eyebrow">Step ${i+1} of ${total}</div><h2>${title}</h2></div>
+    <div class="modal-body">${body}</div>
+    <div class="modal-foot">${back}<div class="row">${right}</div></div>
   </div>`;
-  document.body.appendChild(ov);
-  ov.addEventListener('click',e=>{ if(e.target===ov) closeRelPicker(); });
+  ov.querySelector('.modal-body').scrollTop=0;
 }
-function onRelTick(cb){ cb.checked?state.selectedRels.add(cb.value):state.selectedRels.delete(cb.value); document.getElementById('relCount').textContent=state.selectedRels.size; }
-function setAllRels(on){ document.querySelectorAll('#relList input[type=checkbox]').forEach(cb=>{ if(cb.closest('.rel-row').style.display==='none') return; cb.checked=on; onRelTick(cb); }); }
+function wizNext(){ const steps=wizSteps(); const after=steps.slice(steps.indexOf(wiz.step)+1); const nxt=after.find(x=>x==='askCat'); nxt?wizGo(nxt):wizFinish(); }
+function wizSkipRel(){ state.selectedRels.clear(); wizNext(); }
+function wizSkipCat(){ state.selectedCats.clear(); wizFinish(); }
+function wizFinish(){ wizClose(); runProcessing(); }
+function wizClose(){ document.getElementById('relOverlay')?.remove(); wiz.step=null; }
+function onRelTick(cb){ cb.checked?state.selectedRels.add(cb.value):state.selectedRels.delete(cb.value); const el=document.getElementById('relCount'); if(el) el.textContent=state.selectedRels.size; }
+function setAllRels(on){ document.querySelectorAll('#relList input[type=checkbox]').forEach(cb=>{ if(cb.closest('.rel-row').style.display==='none') return; if(cb.checked!==on){ cb.checked=on; onRelTick(cb); } }); }
 function filterRelRows(q){ q=(q||'').trim().toLowerCase(); document.querySelectorAll('#relList .rel-row').forEach(r=>r.style.display=(!q||r.dataset.rel.includes(q))?'':'none'); }
-function closeRelPicker(){ document.getElementById('relOverlay')?.remove(); }
-function confirmRelPicker(){ closeRelPicker(); runProcessing(); }
+function wizCatTick(cb){ cb.checked?state.selectedCats.add(cb.value):state.selectedCats.delete(cb.value); const el=document.getElementById('wizCatSel'); if(el) el.textContent=state.selectedCats.size; }
+function wizFilterCats(q){ q=(q||'').trim().toLowerCase(); document.querySelectorAll('#wizCatList .rel-row').forEach(r=>r.style.display=(!q||r.dataset.cat.includes(q))?'':'none'); }
+function wizSetMatching(on){ document.querySelectorAll('#wizCatList .rel-row').forEach(r=>{ if(r.style.display==='none') return; const cb=r.querySelector('input'); if(cb.checked!==on){ cb.checked=on; wizCatTick(cb); } }); }
+function wizSetAll(on){ document.querySelectorAll('#wizCatList input').forEach(cb=>{ if(cb.checked!==on){ cb.checked=on; wizCatTick(cb); } }); }
 
 // =====================================================================
 // PROCESSING — one output object per student
@@ -506,7 +582,7 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 function runProcessing(){
   progress(10,'Building rows…');
   setTimeout(()=>{
-    const rels=[...state.selectedRels]; const catStats={}; const haveCat=has(COL.CAT);
+    const rels=[...state.selectedRels]; const haveCat=has(COL.CAT);
     resolveDerived();
     const out=[];
     state.students.forEach((st,sid)=>{
@@ -516,7 +592,6 @@ function runProcessing(){
         o[DERIVED.STANDING]=extractByPrefix(cat,'Academic Standing',false);
         o[DERIVED.GRAD]=extractByPrefix(cat,'Graduation Status',true);
         o[DERIVED.MAJOR]=extractByPrefix(cat,'Major',false);
-        cat.split(',').map(c=>c.trim()).filter(c=>c&&!c.toLowerCase().startsWith('major:')).forEach(c=>catStats[c]=(catStats[c]||0)+1);
       }
       if(rels.length){
         const byRel={};
@@ -535,8 +610,7 @@ function runProcessing(){
       o._active=active.map(c=>({num:c.num,sec:c.sec,instr:c.instr,meet:combineMeetings(c.meetings)}));
       out.push(o);
     });
-    state.processed=out; state.catStats=catStats;
-    [...state.selectedCats].forEach(c=>{ if(!(c in catStats)) state.selectedCats.delete(c); });
+    state.processed=out;
     progress(70,'Rendering dashboard…');
     renderOverviewTab(); renderStaffTab(); renderCatsTab(); updateExportSummary();
     document.getElementById('tabBtnStaff').style.display=has(COL.STAFF)?'':'none';
