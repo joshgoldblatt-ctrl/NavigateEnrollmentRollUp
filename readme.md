@@ -1,4 +1,4 @@
-# Navigate Enrollment Roll-Up
+# Navigate Student Enrollment Column Builder
 
 A single-file browser app that turns a Navigate **Enrollments Report** (one row per student, per course, per meeting time) into **one row per student**:
 
@@ -11,10 +11,12 @@ Everything runs in the browser. Nothing is uploaded; the report never leaves you
 
 ## Use
 
-Open `index.html` (or the GitHub Pages link for this repo), upload the Enrollments Report CSV, click **Choose relationships & process**, tick the relationships and categories you want as columns, and click **Download CSV**.
+Open `index.html` (or the GitHub Pages link for this repo), upload the Enrollments Report CSV, click **Process file**, answer the prompts to choose the relationships and categories you want as columns, and click **Download CSV**.
 
 Required columns: `Student ID`, `Enrollment Course Number`, `Enrollment Section Name`. Optional: `Enrollment Instructor`, `Dropped?`, `Dropped Date`, `Class Days`, `Start Time`, `End Time`, `Assigned Staff`, `Categories`.
 
 A sibling of the [Navigate File Generator for CUNY](https://github.com/joshgoldblatt-ctrl/NavigateColumnSplitter), built on the same design system. Version history is in the comment block at the top of `index.html`.
+
+Formerly named Navigate Enrollment Roll-Up; the repository keeps that name.
 
 Developed by Josh Goldblatt using Claude.

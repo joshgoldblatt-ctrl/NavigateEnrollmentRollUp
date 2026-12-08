@@ -1,12 +1,19 @@
 <!--
 ================================================================================
-  App:          LaGuardia Navigate Enrollment Roll-Up
-  Version:      1.6
+  App:          LaGuardia Navigate Student Enrollment Column Builder
+  Version:      1.7
   Released:     December 8, 2026
   Developed by: Josh Goldblatt using Claude
 ================================================================================
   CHANGELOG (most recent first)
 --------------------------------------------------------------------------------
+  v1.7  2026-12-08
+    - Renamed from "Navigate Enrollment Roll-Up" to "Navigate Student Enrollment
+      Column Builder" at Josh's request: metadata App line, page title, h1 and
+      the downloadable file name. The GitHub repo keeps the name
+      NavigateEnrollmentRollUp so the existing Pages link still works. No change
+      to logic, layout or the export; the exported file is still named
+      "<uploaded name>_by_student.csv".
   v1.6  2026-12-08
     - Restyled to the LaGuardia Standard Design, Mono (replaces the warm
       Fraunces / Source Sans 3 standard design): IBM Plex Sans and Mono, light
@@ -125,7 +132,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Navigate Enrollment Roll-Up v1.6</title>
+<title>Navigate Student Enrollment Column Builder v1.7</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -281,11 +288,11 @@ input[type=checkbox]{accent-color:var(--ink)}
 <header>
   <div class="brand-row">
     <div>
-      <h1><span>Navigate Enrollment Roll-Up</span><svg class="title-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h4"/><path d="M4 18h4"/><path d="M4 12h15"/><path d="M8 6c4 0 3 6 7 6"/><path d="M8 18c4 0 3-6 7-6"/><path d="M16.5 8.5 20 12l-3.5 3.5"/></svg></h1>
+      <h1><span>Navigate Student Enrollment Column Builder</span><svg class="title-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h4"/><path d="M4 18h4"/><path d="M4 12h15"/><path d="M8 6c4 0 3 6 7 6"/><path d="M8 18c4 0 3-6 7-6"/><path d="M16.5 8.5 20 12l-3.5 3.5"/></svg></h1>
       <p class="subtitle">Turn a Navigate Enrollments Report, which lists a student once per course and once per meeting time, into one row per student: a column block for each active course, one combined column for dropped courses, and optional columns for Assigned Staff relationships and categories.</p>
     </div>
     <div class="meta-box">
-      <b>Version:</b><span>1.6</span>
+      <b>Version:</b><span>1.7</span>
       <b>Released:</b><span>December 8, 2026</span>
       <b>Developed by:</b><span>Josh Goldblatt using Claude</span>
     </div>
@@ -293,6 +300,10 @@ input[type=checkbox]{accent-color:var(--ink)}
   <div class="clog">
     <button class="clog-head" onclick="toggleChangelog()"><span>Version history</span><span id="clogArrow" style="font-family:var(--font-mono);font-size:11px;transition:transform .25s">&#9660;</span></button>
     <div class="clog-body" id="clogBody">
+      <div class="v">v1.7 &middot; December 8, 2026</div>
+      <ul>
+        <li><strong>New name:</strong> the app is now called Navigate Student Enrollment Column Builder (formerly Navigate Enrollment Roll-Up). Nothing else changed.</li>
+      </ul>
       <div class="v">v1.6 &middot; December 8, 2026</div>
       <ul>
         <li><strong>New look:</strong> restyled to the LaGuardia Standard Design, Mono (black, gray and white, IBM Plex type, light and dark themes). Tabs now read Assigned staff and Category manager, and the relationship badge reads Exported. Column names and the export are unchanged.</li>
