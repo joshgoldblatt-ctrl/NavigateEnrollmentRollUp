@@ -1,4 +1,4 @@
-# Navigate Student Enrollment Column Builder
+# Navigate Student Enrollment Column Builder for CUNY
 
 A single-file browser app that turns a Navigate **Enrollments Report** (one row per student, per course, per meeting time) into **one row per student**:
 
@@ -17,6 +17,6 @@ Required columns: `Student ID`, `Enrollment Course Number`, `Enrollment Section 
 
 A sibling of the [Navigate File Generator for CUNY](https://github.com/joshgoldblatt-ctrl/NavigateColumnSplitter), built on the same design system. Version history is in the comment block at the top of `index.html`.
 
-Formerly named Navigate Enrollment Roll-Up; the repository keeps that name.
+Works with any CUNY campus's Navigate Enrollments Report; nothing campus-specific is built in. Formerly named Navigate Enrollment Roll-Up; the repository keeps that name.
 
 Developed by Josh Goldblatt using Claude.

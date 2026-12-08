@@ -1,12 +1,23 @@
 <!--
 ================================================================================
-  App:          LaGuardia Navigate Student Enrollment Column Builder
-  Version:      1.7
+  App:          Navigate Student Enrollment Column Builder for CUNY
+  Version:      1.8
   Released:     December 8, 2026
   Developed by: Josh Goldblatt using Claude
 ================================================================================
   CHANGELOG (most recent first)
 --------------------------------------------------------------------------------
+  v1.8  2026-12-08
+    - Branded for CUNY at Josh's request: the app is now "Navigate Student
+      Enrollment Column Builder for CUNY" (metadata App line, page title, h1 and
+      downloadable file name). Campus-specific wording removed from the
+      metadata block, the changelog, the design comment and the visible version
+      history; nothing in the logic was ever campus-specific. The GitHub repo
+      keeps the name NavigateEnrollmentRollUp. No change to logic, layout or
+      the export; output verified byte for byte against 1.7.
+    - Header: the title block may now shrink so the longer name wraps onto two
+      lines instead of pushing the version box below it; the title icon sits
+      inline after the last word.
   v1.7  2026-12-08
     - Renamed from "Navigate Enrollment Roll-Up" to "Navigate Student Enrollment
       Column Builder" at Josh's request: metadata App line, page title, h1 and
@@ -15,7 +26,7 @@
       to logic, layout or the export; the exported file is still named
       "<uploaded name>_by_student.csv".
   v1.6  2026-12-08
-    - Restyled to the LaGuardia Standard Design, Mono (replaces the warm
+    - Restyled to the Standard Design, Mono (replaces the warm
       Fraunces / Source Sans 3 standard design): IBM Plex Sans and Mono, light
       gray page with white 1px-framed panels, square corners, no shadows or
       gradients, ink primary buttons and active tab, light and dark themes via
@@ -92,7 +103,7 @@
     - Active courses (Dropped? not "Yes") become numbered column blocks: Course 01
       Number / Section / Instructor / Meeting Days/Times, Course 02 ..., sorted by
       course number then section. The number of blocks is the largest active
-      course count in the file (14 in the FA26 LaGuardia report).
+      course count in the file (14 in the FA26 report).
     - Dropped courses are NOT given blocks (one FA26 student had 59 drops, which
       would have made the file 369 columns wide). They collapse into one "Dropped
       Courses" column, "Course Section (dropped MM/DD/YYYY)" entries joined with
@@ -132,13 +143,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Navigate Student Enrollment Column Builder v1.7</title>
+<title>Navigate Student Enrollment Column Builder for CUNY v1.8</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <style>
-/* LaGuardia Standard Design, Mono (since v1.6). Style only through the tokens. */
+/* Standard Design, Mono (since v1.6). Style only through the tokens. */
 :root{
   --page:#ebebe9;--paper:#ffffff;--wash:#f4f4f3;
   --ink:#141414;--muted:#5c5c5a;--faint:#8a8a87;
@@ -178,6 +189,9 @@ a{color:var(--key)}
 :focus-visible{outline:2px solid var(--key);outline-offset:2px}
 header{padding:32px 0 0}
 .brand-row{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px;border-bottom:2px solid var(--ink);padding-bottom:20px}
+.brand-row>div:first-child{flex:1 1 320px;min-width:0}
+.brand-row h1{display:block}
+.brand-row h1 .title-icon{display:inline-block;vertical-align:-3px;margin-left:10px}
 .subtitle{color:var(--muted);margin-top:8px;max-width:64ch}
 .meta-box{font-size:12.5px;color:var(--muted);line-height:1.7;display:grid;grid-template-columns:auto auto;gap:0 10px;align-content:end}
 .meta-box b{color:var(--ink);font-weight:600;text-align:right}
@@ -288,11 +302,11 @@ input[type=checkbox]{accent-color:var(--ink)}
 <header>
   <div class="brand-row">
     <div>
-      <h1><span>Navigate Student Enrollment Column Builder</span><svg class="title-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h4"/><path d="M4 18h4"/><path d="M4 12h15"/><path d="M8 6c4 0 3 6 7 6"/><path d="M8 18c4 0 3-6 7-6"/><path d="M16.5 8.5 20 12l-3.5 3.5"/></svg></h1>
+      <h1><span>Navigate Student Enrollment Column Builder for CUNY</span><svg class="title-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h4"/><path d="M4 18h4"/><path d="M4 12h15"/><path d="M8 6c4 0 3 6 7 6"/><path d="M8 18c4 0 3-6 7-6"/><path d="M16.5 8.5 20 12l-3.5 3.5"/></svg></h1>
       <p class="subtitle">Turn a Navigate Enrollments Report, which lists a student once per course and once per meeting time, into one row per student: a column block for each active course, one combined column for dropped courses, and optional columns for Assigned Staff relationships and categories.</p>
     </div>
     <div class="meta-box">
-      <b>Version:</b><span>1.7</span>
+      <b>Version:</b><span>1.8</span>
       <b>Released:</b><span>December 8, 2026</span>
       <b>Developed by:</b><span>Josh Goldblatt using Claude</span>
     </div>
@@ -300,13 +314,17 @@ input[type=checkbox]{accent-color:var(--ink)}
   <div class="clog">
     <button class="clog-head" onclick="toggleChangelog()"><span>Version history</span><span id="clogArrow" style="font-family:var(--font-mono);font-size:11px;transition:transform .25s">&#9660;</span></button>
     <div class="clog-body" id="clogBody">
+      <div class="v">v1.8 &middot; December 8, 2026</div>
+      <ul>
+        <li><strong>For CUNY:</strong> the app is now called Navigate Student Enrollment Column Builder for CUNY. It works with any campus's Navigate Enrollments Report. Nothing else changed.</li>
+      </ul>
       <div class="v">v1.7 &middot; December 8, 2026</div>
       <ul>
         <li><strong>New name:</strong> the app is now called Navigate Student Enrollment Column Builder (formerly Navigate Enrollment Roll-Up). Nothing else changed.</li>
       </ul>
       <div class="v">v1.6 &middot; December 8, 2026</div>
       <ul>
-        <li><strong>New look:</strong> restyled to the LaGuardia Standard Design, Mono (black, gray and white, IBM Plex type, light and dark themes). Tabs now read Assigned staff and Category manager, and the relationship badge reads Exported. Column names and the export are unchanged.</li>
+        <li><strong>New look:</strong> restyled to the Standard Design, Mono (black, gray and white, IBM Plex type, light and dark themes). Tabs now read Assigned staff and Category manager, and the relationship badge reads Exported. Column names and the export are unchanged.</li>
       </ul>
       <div class="v">v1.5 &middot; October 14, 2026</div>
       <ul>
